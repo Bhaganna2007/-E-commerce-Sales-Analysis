@@ -1,0 +1,144 @@
+"""
+PROJECT: E-commerce Sales Analysis (Olist Dataset)
+
+PURPOSE:
+This script loads multiple e-commerce datasets, cleans and merges them into a single dataset,
+and performs analysis to extract business insights such as:
+- Top products by quantity and revenue
+- Top categories
+- Top customers
+- Repeat customers
+- Customer segmentation using RFM (Recency, Frequency, Monetary)
+
+This helps understand customer behavior and business performance.
+"""
+
+import pandas as pd
+import numpy as np
+
+# Load datasets
+orders = pd.read_csv(r"C:\Users\lenovo\Downloads\olist_orders_dataset.csv\olist_orders_dataset.csv")
+customers = pd.read_csv(r"C:\Users\lenovo\Downloads\olist_customers_dataset.csv\olist_customers_dataset.csv")
+items = pd.read_csv(r"C:\Users\lenovo\Downloads\olist_order_items_dataset.csv\olist_order_items_dataset.csv")
+products = pd.read_csv(r"C:\Users\lenovo\Downloads\olist_products_dataset.csv\olist_products_dataset.csv")
+
+# Check dataset sizes
+print(products.shape)
+print(items.shape)
+print(products.shape)
+print(orders.shape)
+
+# Convert order date to datetime
+orders['order_purchase_timestamp'] = pd.to_datetime(orders['order_purchase_timestamp'])
+
+# Select only required columns
+order = orders[['order_id', 'customer_id', 'order_status', 'order_purchase_timestamp']]
+
+# Ensure datetime format
+order['order_purchase_timestamp'] = pd.to_datetime(order['order_purchase_timestamp'])
+
+# Merge all datasets into one DataFrame
+df = items.merge(order, on='order_id') \
+          .merge(customers, on='customer_id') \
+          .merge(products, on='product_id')
+
+# Check missing values
+df.isnull().sum()
+
+# Handle missing product category
+df['product_category_name'] = df['product_category_name'].fillna("Unknown")
+
+# Drop unnecessary product columns (not useful for analysis)
+df.drop([
+    'product_name_lenght','product_description_lenght', 'product_photos_qty',
+    'product_weight_g','product_length_cm','product_height_cm','product_width_cm'
+], axis=1, inplace=True)
+
+# Drop irrelevant columns
+df.drop(['customer_zip_code_prefix', 'shipping_limit_date', 'seller_id', 'order_item_id'], axis=1, inplace=True)
+
+# Create total price (product price + delivery)
+df['Total_price'] = df['price'] + df['freight_value']
+
+# Rename columns for better readability
+df = df.rename(columns={
+    'freight_value': 'delivery_charge',
+    'order_purchase_timestamp': 'order_date',
+    'product_category_name': 'category'
+})
+
+# Top 10 products by quantity sold
+top_products_qty = df.groupby('product_id')['order_id'].count() \
+                    .sort_values(ascending=False).head(10)
+print(top_products_qty)
+
+# Top 10 products by revenue
+top_products_revenue = df.groupby('product_id')['Total_price'].sum() \
+                        .sort_values(ascending=False).head(10)
+print(top_products_revenue)
+
+# Top 10 categories by revenue
+top_categories = df.groupby('category')['Total_price'].sum() \
+                   .sort_values(ascending=False).head(10)
+print(top_categories)
+
+# Top 10 customers by total spending
+top_customers = df.groupby('customer_unique_id')['Total_price'].sum() \
+                  .sort_values(ascending=False).head(10)
+print(top_customers)
+
+# Identify repeat customers (more than 1 order)
+repeat_customers = df.groupby('customer_unique_id')['order_id'].nunique()
+repeat_customers = repeat_customers[repeat_customers > 1]
+
+print(repeat_customers.count())
+
+# Distribution of customer orders
+repeat_customers = df.groupby('customer_unique_id')['order_id'].nunique()
+print(repeat_customers.describe())
+
+# Customer segmentation based on spending
+customer_spending = df.groupby('customer_unique_id')['Total_price'].sum()
+
+high_value = customer_spending[customer_spending > 1000]
+low_value = customer_spending[customer_spending <= 1000]
+
+print("High Value:", len(high_value))
+print("Low Value:", len(low_value))
+
+# Top customer
+top_customer = df.groupby('customer_unique_id')['Total_price'].sum() \
+                 .sort_values(ascending=False)
+print(top_customer.head(1))
+
+# Average number of orders per customer
+avg_orders = df.groupby('customer_unique_id')['order_id'].nunique().mean()
+print(avg_orders)
+
+# RFM Analysis
+rfm = df.groupby('customer_unique_id').agg({
+    'order_date': 'max',        # Most recent purchase
+    'order_id': 'nunique',      # Number of orders
+    'Total_price': 'sum'        # Total spending
+})
+
+# Rename columns
+rfm.columns = ['last_order_date', 'frequency', 'monetary']
+
+# Calculate recency (days since last purchase)
+today = df['order_date'].max()
+rfm['recency'] = (today - rfm['last_order_date']).dt.days
+
+# Keep only RFM columns
+rfm = rfm[['recency', 'frequency', 'monetary']]
+
+print(rfm.describe())
+
+# Identify best customers based on RFM
+best_customers = rfm[
+    (rfm['recency'] < rfm['recency'].mean()) &
+    (rfm['frequency'] > rfm['frequency'].mean()) &
+    (rfm['monetary'] > rfm['monetary'].mean())
+]
+
+print(len(best_customers))
